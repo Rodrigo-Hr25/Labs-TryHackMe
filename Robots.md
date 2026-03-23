@@ -1,5 +1,52 @@
 # Robots — TryHackMe Writeup
 
+## Overview
+
+This room involved a full attack chain combining:
+
+- web enumeration
+- stored XSS
+- session hijacking
+- SSRF-assisted code execution
+- Docker/internal network pivoting
+- MySQL access through tunneling
+- lateral movement via SSH
+- Linux privilege escalation through misconfigured `sudo`
+
+---
+
+## Skills Demonstrated
+
+- **Reconnaissance**
+- **Web Enumeration**
+- **Stored XSS**
+- **Session Hijacking**
+- **SSRF Abuse**
+- **Reverse Shell**
+- **Internal Network Pivoting**
+- **MySQL Enumeration**
+- **Password Cracking**
+- **Credential Reuse**
+- **Lateral Movement**
+- **Linux Privilege Escalation**
+
+---
+
+## Tools Used
+
+- `nmap`
+- `ffuf`
+- `netcat`
+- `python3 -m http.server`
+- `ligolo-ng`
+- `chisel`
+- `mysql`
+- `hashcat`
+- `ssh`
+- `curl`
+
+---
+
 ## Recon
 
 To access the target from my own machine, I first added the target IP and hostname to `/etc/hosts`:
@@ -55,7 +102,7 @@ Where:
 - `dd` = current day
 - `mm` = current month
 
-So, for example, if the username is `bob` and the date is `11/11`, the password source string becomes:
+For example, if the username is `bob` and the date is `11/11`, the password source string becomes:
 
 ```txt
 bob1111
@@ -85,7 +132,7 @@ This revealed several entries, including an `admin.php` page. However, access to
 
 ---
 
-## Web Access as Admin
+## Gaining Admin Access
 
 At this stage, I noticed that the username appears to be reflected in a page viewed by the administrator. This suggested a possible **stored XSS** vector.
 
@@ -111,9 +158,9 @@ Next, I attempted to steal the session cookie with:
 
 However, this did not work. After checking the browser storage, I found that the cookie had the **HttpOnly** flag set.
 
-Because of that, `document.cookie` could not access the session token.
+Because of that, `document.cookie` could not access the session token directly.
 
-To bypass this limitation, I abused the previously discovered `server_info.php` page and used JavaScript to fetch its contents, then exfiltrate them in Base64:
+To work around this limitation, I abused the previously discovered `server_info.php` page and used JavaScript to fetch its contents, then exfiltrate them in Base64:
 
 ```html
 <script>
@@ -131,7 +178,7 @@ This allowed me to access `admin.php`.
 
 ---
 
-## Shell as `www-data` (RCE via SSRF)
+## RCE as `www-data`
 
 Inside `admin.php`, I found a feature that allowed URL testing. This indicated a potential **SSRF** vulnerability.
 
@@ -159,7 +206,7 @@ Finally, I used a PHP reverse shell and set up a listener on my machine. Once th
 
 ---
 
-## Shell as `rgiskard`
+## Internal Enumeration
 
 Once I had a shell as `www-data`, I searched the web application files and found database credentials in `config.php` under:
 
@@ -183,7 +230,7 @@ This made it likely that the database was running on another internal container.
 
 ---
 
-## Ligolo-ng Setup
+## Pivoting with Ligolo-ng
 
 > [!note]
 > This step is not strictly necessary to solve the room, since it can be skipped in favor of Chisel, but it is useful for understanding how ligolo-ng can expose an internal network to the attacker machine.
@@ -233,7 +280,7 @@ However, in my case, the connection through ligolo-ng did not work reliably enou
 
 ---
 
-## Chisel Setup
+## Pivoting with Chisel
 
 To confirm the internal hostname, I used:
 
@@ -284,13 +331,7 @@ This revealed the password:
 rgiskard2209
 ```
 
-Since the application used MD5 in other places, I also generated the MD5 version:
-
-```bash
-echo -n rgiskard2209 | md5sum
-```
-
-Finally, I tested SSH access:
+I then tested SSH access:
 
 ```bash
 ssh rgiskard@robots.thm
@@ -300,7 +341,7 @@ This worked, giving me a shell as `rgiskard`.
 
 ---
 
-## Shell as `dolivaw`
+## Lateral Movement to `dolivaw`
 
 After logging in as `rgiskard`, I listed the contents of `/home` and found another user:
 
@@ -330,7 +371,7 @@ For example:
 sudo -u dolivaw curl 127.0.0.1/ -o /tmp/b file:///tmp/test -o /home/dolivaw/test
 ```
 
-A much better use of this primitive is to place our SSH public key into `dolivaw`’s `authorized_keys` file.
+A more useful approach is to place our SSH public key into `dolivaw`’s `authorized_keys` file.
 
 First, I generated an SSH key pair:
 
@@ -360,7 +401,7 @@ Once inside, I was able to read the first flag from `user.txt`.
 
 ---
 
-## Shell as `root`
+## Privilege Escalation to `root`
 
 As `dolivaw`, I checked the sudo permissions again:
 
@@ -417,20 +458,26 @@ From there, I could read the final flag at:
 
 ---
 
-## Summary
+## Key Takeaways
 
-This room involved several interesting steps:
+This room was a good exercise in chaining multiple weaknesses together rather than relying on a single issue. The most important takeaways were:
 
-- enumerating hidden paths from `robots.txt`
-- abusing weak password generation logic
-- exploiting **stored XSS**
-- bypassing `HttpOnly` indirectly through exposed PHP info
-- gaining admin access
-- exploiting an SSRF-like functionality for code execution
-- pivoting into an internal Docker network
-- accessing MySQL through **Chisel**
-- reusing recovered credentials for SSH access
-- abusing a restricted `sudo curl` rule for lateral movement
-- escalating to root through **Apache2**
+- `robots.txt` can reveal useful attack surface during early enumeration
+- weak and predictable password generation can quickly lead to initial footholds
+- `HttpOnly` blocks direct cookie theft through JavaScript, but indirect exposure may still be possible
+- internal Docker networks often contain additional services worth enumerating
+- tunneling tools such as **Ligolo-ng** and **Chisel** are extremely useful during post-exploitation
+- overly permissive `sudo` rules can lead to straightforward lateral movement or privilege escalation
 
-Overall, it was a very enjoyable room with a good mix of web exploitation, internal network pivoting, credential abuse, and privilege escalation.
+---
+
+## Final Thoughts
+
+This was a very enjoyable room with a good mix of:
+
+- web exploitation
+- internal pivoting
+- credential abuse
+- Linux privilege escalation
+
+It was especially useful for practicing how small findings can be chained together into full system compromise.
